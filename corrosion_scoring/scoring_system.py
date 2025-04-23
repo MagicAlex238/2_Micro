@@ -1,37 +1,13 @@
-!/usr/bin/env python
+#!/usr/bin/env python
 # coding: utf-8
 
 """
-Corrosion Relevance Scoring System
-==================================
-
-Core scoring functions for corrosion relevance evaluation.
+Corrosion Relevance Scoring System: functions for corrosion relevance evaluation.
 """
-
 import math
 import sys
-from typing import Dict, List, Tuple, Union, Any
-
-# Fix the import path
-sys.path.append('/kaggle/usr/lib')
-import global_terms_py.global_terms_py as gt
-
-# Import all term dictionaries 
-metal_terms = gt.metal_terms
-corrosion_mechanisms = gt.corrosion_mechanisms
-pathway_categories = gt.pathway_categories
-organic_categories = gt.organic_categories
-corrosion_synergies = gt.corrosion_synergies
-functional_categories = gt.functional_categories
-corrosion_keyword_groups = gt.corrosion_keyword_groups
-metal_mapping = gt.metal_mapping
-
-'''
-import math
-from typing import Dict, List, Tuple, Union, Any
-
-# Import all term dictionaries from global_terms.py
-from global_terms import (
+sys.path.append('/home/beatriz/MIC/2_Micro/corrosion_scoring') # /kaggle/input/corrosion-scoring
+from corrosion_scoring.global_terms import (
     metal_terms, 
     corrosion_mechanisms, 
     pathway_categories, 
@@ -41,7 +17,7 @@ from global_terms import (
     corrosion_keyword_groups, 
     metal_mapping
 )
-'''
+
 # Scoring weights
 METAL_SCORE_WEIGHT = 1.5
 CORROSION_MECHANISM_WEIGHT = 2.0
