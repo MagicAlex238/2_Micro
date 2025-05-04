@@ -10,8 +10,8 @@
 !pip install pyarrow
 !pip install python-Levenshtein
 !pip install openpyxl
-!pip install adjustText
-!pip install git+https://github.com/MagicAlex238/2_Micro.git'''
+!pip install adjustText'''
+!pip install git+https://github.com/MagicAlex238/2_Micro.git
 # Standard library imports
 import os
 import sys
@@ -364,7 +364,7 @@ def process_brenda_data(brenda_data):
         # Extract clean metal names first for both paths
         for entry in data.get('metals', []):
             entry_lower = entry.lower()
-            for metal in metal_terms:
+            for metal in cs.metal_terms:
                 metal_lower = metal.lower()
                 if metal_lower in entry_lower:
                     if metal not in processed_data[ec_number]['clean_metals']:
@@ -391,9 +391,9 @@ def process_brenda_data(brenda_data):
         processed_data[ec_number]['metals_involved'] = score_results['metals_involved']
         
         # Define corrosion-relevant metals using cs.metal_terms 
-        corrosion_relevant_metals = [metal for metal in cs.metal_terms if metal in cs.corrosion_metals]
+        corrosion_relevant_metals = [metal for metal in cs.metal_terms if metal in cs.metal_mapping]
 
-        processed_data[ec_number]['corrosion_metals_from_brenda'] = [
+        processed_data[ec_number]['metal_mapping_from_brenda'] = [
             metal for metal in processed_data[ec_number]['clean_metals']
             if metal in corrosion_relevant_metals
         ]
@@ -404,21 +404,17 @@ def process_brenda_data(brenda_data):
         enzyme_class = ""  # No class from BRENDA, but include for API consistency
         
         pathway_score, pathway_category_scores = cs.calculate_pathway_score(
-            rec.get('pathways', []), enzyme_names, enzyme_class_text
-)
-        # Calculate synergy score
-        synergy_score = cs.check_metal_organic_synergy(processed_data[ec_number]['clean_metals'], 
-            []  # No enzyme names in BRENDA
+            processed_data.get('pathways', []), enzyme_names, enzyme_class
         )
-        
+       
         # Calculate final corrosion relevance score using the module
         corrosion_relevance_score, corrosion_relevance = cs.calculate_corrosion_relevance_score(
-            score_results.get('overall_metal_score', 0),
-            score_results.get('overall_corrosion_score', 0),
-            pathway_score,  score_results.get('overall_organic_process_score', 0),
-            score_results.get('overall_keyword_score', 0),
-            synergy_score, score_results.get('overall_functional_score', 0)
-            )
+            processed_data.get('overall_metal_score', 0), 
+            processed_data.get('overall_corrosion_score', 0), 
+            processed_data.get('overall_organic_process_score', 0),
+            processed_data.get('overall_keyword_score', 0),
+            processed_data.get('overall_functional_score', 0)
+        )
             
         processed_data[ec_number]['corrosion_relevance_score'] = corrosion_relevance_score
         processed_data[ec_number]['corrosion_relevance'] = corrosion_relevance
@@ -427,7 +423,7 @@ def process_brenda_data(brenda_data):
         corrosion_score = 0
         
         # Score based on metal involvement
-        corrosion_score += len(processed_data[ec_number]['corrosion_metals_from_brenda']) * 1.5
+        corrosion_score += len(processed_data[ec_number]['metal_mapping_from_brenda']) * 1.5
         
         # Score based on corrosion mechanisms
         corrosion_score += len(processed_data[ec_number]['corrosion_mechanisms']) * 2.0
@@ -440,10 +436,7 @@ def process_brenda_data(brenda_data):
         # Score based on organic processes relevant to corrosion
         for process in cs.organic_categories.keys():
             if process in processed_data[ec_number]['organic_processes']:
-                corrosion_score += cs.organic_categories[process].get('weight', 0.5)
-                        
-        # Score based on corrosion synergies
-        corrosion_score += len(processed_data[ec_number]['corrosion_synergies']) * 2.0
+                corrosion_score += 0.5 
         
         # Set corrosion relevance category
         if corrosion_score >= 5:
@@ -918,7 +911,7 @@ def create_metabolism_database(sample_size=None):
         
     Returns:  list: List of dictionaries, each containing information about an enzyme
     """
-    
+    global brenda_data
     try:
         # Read all necessary files
         print("Loading data sources...")
@@ -1044,7 +1037,7 @@ def create_metabolism_database(sample_size=None):
             'compounds': [],
             'modules': [],
             'metals_from_brenda': [],
-            'corrosion_metals_from_brenda': []
+            'metal_mapping_from_brenda': []
         }
         # 8. Add pathways from EC-pathway mapping
         if ec_number in ec_pathway_mapping:
@@ -1103,12 +1096,12 @@ def create_metabolism_database(sample_size=None):
 
         # 12. Reconcile metals from BRENDA with text mining
         record['metals_from_brenda'] = []
-        record['corrosion_metals_from_brenda'] = []
+        record['metal_mapping_from_brenda'] = [] # from the global terms
 
         # 13. Add BRENDA metal information
         if brenda_en and ec_number in brenda_en:
             record['metals_from_brenda'] = brenda_en[ec_number].get('clean_metals', [])
-            record['corrosion_metals_from_brenda'] = brenda_en[ec_number].get('corrosion_metals_from_brenda', [])
+            record['metal_mapping_from_brenda'] = brenda_en[ec_number].get('metal_mapping_from_brenda', [])
             stats['with_brenda_data'] += 1
 
         # 14. Check if EC number is valid
@@ -1441,7 +1434,7 @@ from pathlib import Path
 import json
 
 if __name__ == "__main__":
-    ec_records = create_metabolism_database(sample= 1500) 
+    ec_records = create_metabolism_database(sample_size= 1500) 
     #json_path = Path("/kaggle/working/")
     output_large = Path("/home/beatriz/MIC/output_large") 
     json_path = output_large / "ec_records.json"
