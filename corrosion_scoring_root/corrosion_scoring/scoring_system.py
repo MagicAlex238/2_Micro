@@ -21,7 +21,8 @@ try:
         functional_categories,
         metal_mapping, pathway_categories, corrosion_mechanisms # Not for scoring
     )
-except ImportError:
+except ImportError as e:
+    raise ImportError("Failed to import .") from e
     print("Critical error")#
 
 # Scoring weights - 
@@ -49,8 +50,8 @@ def score_keyword_matches(text, processor):
     for category, found_terms in categorized_matches.items():
         if found_terms:
             total_score += len(found_terms)
-        # Always record the category if it appears
-        matched_categories.append(category)
+            # Always record the category if it appears
+            matched_categories.append(category)
 
     return total_score, matched_categories
 
@@ -63,7 +64,7 @@ def assign_corrosion_mechanisms(text_to_analyze: str) -> list[str]:
     """
     mechanism_processor = TermProcessor(corrosion_mechanisms)
     # Use the processor to find all matching terms and their categories in one fast pass
-    found_mechanisms = set() # Use a set to ensure unique mechanisms
+    '''    found_mechanisms = set() # Use a set to ensure unique mechanisms
 
     # Tokenize the input text into individual words/phrases to process
     # This regex pulls out sequences of word characters (letters, numbers, underscore)
@@ -75,16 +76,21 @@ def assign_corrosion_mechanisms(text_to_analyze: str) -> list[str]:
         if category:
             found_mechanisms.add(category)
 
-    return list(found_mechanisms)
+    return list(found_mechanisms)'''
+    if not isinstance(text_to_analyze, str) or not text_to_analyze.strip():
+        return []
+    # Full‑text matching so multi-word phrases are detected
+    mech_matches = mechanism_processor.find_all_matches(text_to_analyze)
+    return list(mech_matches.keys())
 
 def infer_mechanisms_from_pathway_category(pathway_category: str) -> list[str]:
     """
     Maps pathway categories to likely corrosion mechanisms.
     This creates the bridge between pathways and mechanisms.
     """
-    pathway_to_mechanism_map = {'oxygen_metabolism': ['O2_consumption'], 
+    pathway_to_mechanism_map = {'oxygen_metabolism': ['o2_consumption'], 
         'nitrogen_metabolism':  ['nitrogen_metabolism'],
-        'iron_sulfur_redox': ['iron_metabolism', 'sulfur_metabolism', 'ocre_formation'],
+        'iron_sulfur_redox': ['iron_metabolism', 'sulfur_metabolism', 'ochre_formation'],
         'manganese_processes': ['manganese_metabolism'],
         'sulfur_metabolism':['sulfur_metabolism'],
         'hydrogen_metabolism': ['h2_consumption'],
@@ -179,9 +185,12 @@ def consolidate_metal_terms(brenda_metals, detected_metal_categories=None):
         metal_norm = re.sub(r'[\[\]\(\)]', '', metal_norm).replace(' ion', '').strip()
         # collapse charges/oxidation state: fe3+, fe2+, mg2+, etc. -> fe, mg
         metal_norm = re.sub(r'^(fe|cu|zn|ni|co|mn|cr|al|mg|ca|ba|sr|pb|as|hg)\d+\+?$', r'\1', metal_norm)
-        
+        # Map to standardized symbol if possible
+        found_mapping = False
+        tokens = set(re.findall(r'[a-z0-9\+\-]+', metal_norm))
         for key, symbol in metal_mapping.items():
-            if key in metal_norm:
+            k = key.lower()
+            if k in tokens:
                 consolidated.add(symbol)
                 found_mapping = True
                 break
@@ -226,7 +235,7 @@ def calculate_overall_scores(text, fc_processor, metal_processor, synergy_proces
     # Consolidate metals
     consolidated_metals = consolidate_metal_terms(brenda_metals, detected_metals)
     results["consolidated_metals"] = consolidated_metals
-    results["overall_metal_score"] = float(metal_score)
+    results["raw_metal_score"] = float(metal_score)
 
     #========================================================================
     # Score functional categories - PRIMARY scoring method
@@ -340,7 +349,7 @@ def calculate_overall_scores(text, fc_processor, metal_processor, synergy_proces
                 # Calculate combined term count from both categories
                 combined_terms = set(detected_categories[cat1] + detected_categories[cat2])
                 
-                # Require at least 3 terms total for high-confidence synergy
+                # Require at least 2 terms total for high-confidence synergy
                 if len(combined_terms) >= 2:
                     current_score = synergy_info['score']
                     if current_score > max_synergy_score:
@@ -384,8 +393,10 @@ def calculate_overall_scores(text, fc_processor, metal_processor, synergy_proces
     keyword_synergy_score = 0.0
     keyword_synergy_groups_found = set()
     
-    for synergy_group, terms in corrosion_synergies.items():
+    for synergy_group, obj in corrosion_synergies.items():
+        term_list = obj.get('terms', []) if isinstance(obj, dict) else obj
         group_hits = 0
+        terms = obj.get('terms', [])
         for term in terms:
             if synergy_processor.matches_normalized(term, text_lower):
                 group_hits += 1
@@ -433,20 +444,12 @@ def calculate_overall_scores(text, fc_processor, metal_processor, synergy_proces
 
 def calculate_corrosion_relevance_score(overall_metal_score, overall_synergy_score, overall_functional_score):
     
-    """Calculate final corrosion relevance score and category.
+    """Calculate final corrosion relevance score (float).
    
-    Returns:  Corrosion relevance score and category
+    Returns:  Corrosion relevance score 
     """
     corrosion_relevance_score =   float(overall_metal_score + overall_synergy_score + overall_functional_score)
     
-    '''# categorical bools
-    if corrosion_relevance_score >= HIGH_RELEVANCE_THRESHOLD:
-        corrosion_relevance = "high"
-    elif corrosion_relevance_score >= MEDIUM_RELEVANCE_THRESHOLD:
-        corrosion_relevance = "medium"
-    else:
-        corrosion_relevance = "low"
-    '''
     return corrosion_relevance_score #, corrosion_relevance
 
 #=====================================================================================================================0
@@ -472,13 +475,13 @@ def validate_against_pathways(record, pathways_data):
     pathways = pathways_data[ec_number]
     detected_pathways = record.get('pathway_ko', [])
     detected_mechanisms = record.get('corrosion_mechanisms', [])
-    detected_fc = [fc['category'] for fc in record.get('functional_categories', [])]
+    #detected_fc = [fc['category'] for fc in record.get('functional_categories', [])]
     
     # Pathway validation
     if pathways and detected_pathways:
         # Normalize both for comparison
-        norm_pathways = {pathway_processor._normalize_term(p) for p in pathways}
-        norm_detected = {pathway_processor._normalize_term(p) for p in detected_pathways}
+        norm_pathways = {pathway_processor.normalize_text(p) for p in pathways}
+        norm_detected = {pathway_processor.normalize_text(p) for p in detected_pathways}
         
         overlap = norm_pathways.intersection(norm_detected)
         pathway_precision = len(overlap) / len(norm_detected) if norm_detected else 0
@@ -498,8 +501,8 @@ def validate_against_pathways(record, pathways_data):
             expected_mechanisms.update(assign_mechanism_from_pathway(pathway))
         
         if expected_mechanisms and detected_mechanisms:
-            norm_expected = {mechanism_processor._normalize_term(m) for m in expected_mechanisms}
-            norm_detected = {mechanism_processor._normalize_term(m) for m in detected_mechanisms}
+            norm_expected = {mechanism_processor.normalize_text(m) for m in expected_mechanisms}
+            norm_detected = {mechanism_processor.normalize_text(m) for m in detected_mechanisms}
             
             overlap = norm_expected.intersection(norm_detected)
             mech_precision = len(overlap) / len(norm_detected) if norm_detected else 0
