@@ -24,6 +24,35 @@ corrosion_scoring_root/
 └── .gitignore                  # Files/folders to ignore in version control  
 
 ```BASH
+____________________________________
+# v3 SCORING SYSTEM TEXT MINING - SCORING 
+____________________________________
+
+cd /home/beatriz/MIC/2_Micro/corrosion_scoring_root/corrosion_scoring_v2
+{  echo "# ========== __init__.py =========="
+    cat __init__.py
+    echo -e "\n\n# ========== config.py =========="
+    cat config.py
+    echo -e "\n\n# ========== exceptions.py =========="
+    cat exceptions.py
+        echo -e "\n\n# ========== global_terms.py ========== too large" # it is too large
+    #cat global_terms.py
+    echo -e "\n\n# ========== score_calculator.py =========="
+    cat score_calculator.py
+    echo -e "\n\n# ========== synergy_detector.py ========="
+    cat synergy_detector.py
+    echo -e "\n\n# ========== term_processor.py =========="
+    cat term_processor.py
+    echo -e "\n\n# ========== text_miner.py =========="
+    cat text_miner.py
+    echo -e "\n\n# ========== validators.py =========="
+    cat validators.py
+} > /home/beatriz/MIC/2_Micro/corrosion_scoring_root/corrosion_scoring_v2/scoring_combined_v2.py
+´´´
+
+#========================================================
+# v2 REFRACTORED COMBINED SCORING TEXT MINING
+#=============================================
 
 cd /home/beatriz/MIC/2_Micro/corrosion_scoring_root/corrosion_scoring
 {
