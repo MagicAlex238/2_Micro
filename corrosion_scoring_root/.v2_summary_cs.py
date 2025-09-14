@@ -1,6 +1,6 @@
 #______________SUMARY OF THE V2 SCORING SYSTEM____________________--
 ## MD
-**README**
+'''**README**
 
 This is a scoring system module package made to reuse the scoring system and the global terms so that scoring remains homogeneous and there is no need to recode the terms each time, reducing the risk of inconsistency.
 
@@ -23,7 +23,7 @@ corrosion_scoring_root/
 │
 [text](.)├── pyproject.toml              # Project settings and version control  
 ├── README.md                   # This file  
-└── .gitignore                  # Files/folders to ignore in version control 
+└── .gitignore                  # Files/folders to ignore in version control '''
 # ========== __init__.py ==========
 # corrosion_scoring/__init__.py
 

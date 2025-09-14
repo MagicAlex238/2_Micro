@@ -5,12 +5,19 @@ Refactored Corrosion Scoring System v3.0
 This module provides a clean separation between text mining, scoring, and synergy detection
 with improved error handling and maintainable architecture.
 """
-
 from .text_miner import TextMiner
 from .score_calculator import ScoreCalculator
 from .synergy_detector import SynergyDetector
 from .config import ScoringConfig
+
 from .exceptions import ScoringError, TextMiningError, SynergyDetectionError
+from .global_terms import (
+    functional_categories_dict, metal_terms_dict, corrosion_synergies_dict, # scoring dictionaries
+    metal_mapping, # cannonical mapping
+    mechanisms_dict, pathway_dict, operational_environmental_factors_dict) # additional dictionaries)
+from .validators import ValidationError
+from .term_processor import TermProcessor
+
 
 # Convenience function for backward compatibility
 def calculate_overall_scores(text: str, processors: dict, config: ScoringConfig = None, brenda_metals: list = None):
@@ -26,25 +33,49 @@ def calculate_overall_scores(text: str, processors: dict, config: ScoringConfig 
     Returns:
         Dictionary containing all scores and analysis results
     """
+    # Simplified wrapper: accept processors as a dict (or None). Merge any provided
+    # processors into TextMiner's internal default processors so population-only
+    # processors (pathway, mechanisms, operational) are preserved.
     if config is None:
         config = ScoringConfig()
-    
+
     # Initialize components
-    text_miner = TextMiner(processors)
+    text_miner = TextMiner(config)
+
+    if processors is not None:
+        if not isinstance(processors, dict):
+            raise TypeError("processors must be a dict mapping names to TermProcessor instances or None")
+        # Merge: keep TextMiner's defaults but override with provided processors
+        merged = dict(text_miner.processors)
+        merged.update(processors)
+        text_miner.processors = merged
     score_calculator = ScoreCalculator(config)
     synergy_detector = SynergyDetector(config)
-    
+
     # Extract features
     features = text_miner.extract_all_features(text, brenda_metals)
-    
+
     # Calculate scores
     scores = score_calculator.calculate_scores(features)
-    
+
     # Detect synergies
     synergies = synergy_detector.detect_synergies(features)
-    
+
     # Combine results
     return {**features, **scores, **synergies}
+
+
+def get_default_processors():
+    """Return the canonical processors dict used by example notebooks.
+
+    This factory creates TermProcessor instances from the package's global
+    dictionaries and returns a mapping similar to what notebooks expect.
+    """
+    return {
+        'fc_processor': TermProcessor(functional_categories_dict),
+        'metal_processor': TermProcessor(metal_terms_dict),
+        'synergy_processor': TermProcessor(corrosion_synergies_dict),
+    }
 
 __all__ = [
     'TextMiner',
@@ -54,7 +85,17 @@ __all__ = [
     'ScoringError',
     'TextMiningError',
     'SynergyDetectionError',
-    'calculate_overall_scores'
+    'calculate_overall_scores',
+    # re-exported globals as names
+    'functional_categories_dict',
+    'metal_terms_dict',
+    'corrosion_synergies_dict',
+    'metal_mapping',
+    'pathway_dict',
+    'mechanisms_dict',
+    'operational_environmental_factors_dict',
+    'ValidationError',
+    'TermProcessor'
 ]
 
 
@@ -165,6 +206,148 @@ class ValidationError(ScoringError):
 # ========== global_terms.py ========== too large
 
 
+# ========== name_utils.py  ==========
+import re
+import unicodedata
+
+from .utils_ec import normalize_ec_id, strip_all_ec_tokens
+
+GARBAGE_PREFIXES = (
+    'transferred to', 'transferred to and', 'deleted', 'obsolete',
+    'reclassified as', 'renamed to', 'see '
+)
+
+def enhanced_clean_protein_name(name: str) -> str:
+    """Canonicalize DE/protein names for grouping/aggregation."""
+    if name is None:
+        return "uncharacterized protein"
+    if not isinstance(name, str):
+        name = str(name)
+
+    # Unicode normalize (e.g., fancy dashes)
+    name = unicodedata.normalize("NFKD", name)
+
+    # Remove EC tokens (keep one in case we need a fallback)
+    ec_token = normalize_ec_id(name)
+    name = strip_all_ec_tokens(name)
+
+    # Remove bracketed qualifiers
+    name = re.sub(r'\([^)]*\)', '', name)
+    name = re.sub(r'\[[^\]]*\]', '', name)
+
+    # Normalize separators and punctuation
+    name = re.sub(r'\s*[-/]\s*', '-', name)
+    name = re.sub(r'[,:;|]+', ' ', name)
+    name = re.sub(r'\s+', ' ', name).strip()
+
+    # Lowercase
+    name = name.lower()
+
+    # Standardize common patterns
+    replacements = [
+        (r'\bacyl carrier protein\b', 'acp'),
+        (r'\balcohol\s+dehydrogenase\b', 'alcohol-dehydrogenase'),
+        (r'\bglutathione\s+dehydrogenase\b', 'glutathione-dehydrogenase'),
+        (r'\b(?:l-)?threonine\s+dehydrogenase\b', 'threonine-dehydrogenase'),
+        (r'\b3\-oxoacyl\-acp\s+reductase\b', '3-oxoacyl-acp-reductase'),
+        (r'\b(\w+)\s+dehydrogenase\b', r'\1-dehydrogenase'),
+        (r'\b(\w+)\s+reductase\b', r'\1-reductase'),
+        (r'\b(\w+)\s+synthase\b', r'\1-synthase'),
+        (r'\b(\w+)\s+synthetase\b', r'\1-synthetase'),
+    ]
+    for pat, repl in replacements:
+        name = re.sub(pat, repl, name)
+
+    # Light suffix cleanup
+    name = re.sub(r'\s+(domain|fragment|precursor)$', '', name)
+
+    # Remove immediate duplicate tokens only
+    tokens = name.split()
+    dedup = []
+    prev = None
+    for t in tokens:
+        if t != prev:
+            dedup.append(t)
+        prev = t
+    name = ' '.join(dedup)
+
+    # Final cleanup
+    name = re.sub(r'-{2,}', '-', name).strip(' -')
+
+    if not name and ec_token:
+        name = f"ec {ec_token}"
+    if not name:
+        name = "uncharacterized protein"
+    return name
+#===================================
+
+custom_dict = {
+    "bifunctional glutamine-synthetase adenylyltransferase-adenylyl-removing enzyme": "bifunctional glutamine-synthetase adenylyltransferase",
+    "glutamine--fructose-6-phosphate aminotransferase": "glutamine--fructose-6-phosphate aminotransferase",
+    "udp-3-o-acyl-n-acetylglucosamine deacetylase": "udp-3-o-acyl-n-acetylglucosamine deacetylase",
+    "multifunctional oxoglutarate decarboxylase": "decarboxylase-oxoglutarate-dehydrogenase thiamine pyrophosphate",
+    "aldo-keto-reductase 2 family": "aldo-keto-reductase", 
+    "coenzyme a biosynthesis bifunctional protein coabc (dna-pantothenate metabolism flavoprotein) (phosphopantothenoylcysteine-synthetase-decarboxy": "coenzyme a biosynthesis protein ppcs-ppcdc"
+}
+
+def clean_protein_name(name: str) -> str:
+    """Simplify the names of the protein without losing the biological meaning as literature recommends."""
+    if not isinstance(name, str):
+        name = '' if name is None else str(name)
+    # normalise name
+    name = name.strip()
+    name_lower = name.lower()
+    #drop garbage prefixes early
+    if any(name_lower.startswith(p) for p in GARBAGE_PREFIXES):
+        return ""
+    # Step 2: Remove uncertainty terms at the beginning
+    uncertainty_terms = list(GARBAGE_PREFIXES) + ['probable','putative','possible','uncharacterized','hypothetical']
+    pattern_uncertainty = r'^(?:' + '|'.join(uncertainty_terms) + r')\s+'
+    name = re.sub(pattern_uncertainty, '', name, flags=re.IGNORECASE)
+
+    # Step 3: Apply custom dictionary based on prefix match
+    for original_start, short_name in custom_dict.items():
+        if name_lower.startswith(original_start.lower()):
+            name = short_name
+            name_lower = name.lower()
+            break
+
+    # step 5 cut at ~50 chars but finish the current word
+    if len(name) > 50:
+        tail = name[50:]
+        m = re.search(r'[\s\.\-\[\]\(\)]', tail)
+        if m:
+            end = 50 + (m.start()) 
+        else:               
+            end = min(50, len(name))  # hard cut at 60 if no separator found
+        name = name[:end].strip()
+
+    return name
+
+
+
+# ========== utils_ec.py  ==========
+import re
+from typing import Optional
+#====================== Normalizing EC =====================
+
+# Accept "EC 1.1.1.1", "1.1.1.1", and hyphens "1.1.1.-"
+_EC_RE = re.compile(r'\b(?:EC\s*)?((?:\d+|-)\.(?:\d+|-)\.(?:\d+|-)\.(?:\d+|-))\b', re.IGNORECASE)
+
+def normalize_ec_id(s: str) -> Optional[str]:
+    """Return normalized EC id 'x.x.x.x' (digits or '-') or None if not found."""
+    if not isinstance(s, str):
+        return None
+    m = _EC_RE.search(s.strip())
+    return m.group(1) if m else None
+
+def strip_all_ec_tokens(text: str) -> str:
+    """Remove all EC tokens from text."""
+    if not isinstance(text, str):
+        return ""
+    return _EC_RE.sub("", text).strip()
+
+
 # ========== score_calculator.py ==========
 """
 ScoreCalculator class for computing scores from extracted features.
@@ -195,7 +378,7 @@ class ScoreCalculator:
         
         # Import global dictionaries safely
         try:
-            from ..corrosion_scoring_v3.global_terms import (
+            from .global_terms import (
                 functional_categories_dict,
                 corrosion_synergies_dict
             )
@@ -527,7 +710,7 @@ Fixed TermProcessor class with proper error handling and validation.
 import re
 from collections import OrderedDict, defaultdict
 from typing import Dict, List, Set, Optional, Pattern
-from ..corrosion_scoring_v3.exceptions import ProcessorError
+from .exceptions import ProcessorError
 
 class TermProcessor:
     """
@@ -760,14 +943,18 @@ class TermProcessor:
             return None
 
 # ========== text_miner.py ==========
-"""
-TextMiner class for extracting features from text without scoring.
-"""
+#==============================================================================
+# corrosion_scoring_root/corrosion_scoring_v3/text_miner.py
+#==============================================================================
+# TextMiner class for extracting features from text without scoring.
+#==============================================================================
 
 import math
 import re
 from typing import Dict, List, Set, Tuple, Any, Optional
 from collections import defaultdict
+
+from .term_processor import TermProcessor
 
 from .validators import validate_text, validate_processors, validate_metals_list
 from .exceptions import TextMiningError
@@ -781,28 +968,17 @@ class TextMiner:
     from text using various processors, but does NOT perform scoring.
     """
     
-    def __init__(self, processors: Dict[str, Any], config: ScoringConfig = None):
+    def __init__(self, config: ScoringConfig = None):
         """
-        Initialize the TextMiner.
-        
-        Args:
-            processors: Dictionary containing required processors
-            config: Configuration settings
-            
-        Raises:
-            TextMiningError: If processors are invalid
+        Initialize the TextMiner with global dictionaries.
+        Args:   config: Configuration settings
+        Raises:  TextMiningError: If global terms import fails
         """
-        try:
-            validate_processors(processors)
-        except Exception as e:
-            raise TextMiningError(f"Invalid processors: {e}") from e
-        
-        self.processors = processors
         self.config = config or ScoringConfig()
         
-        # Import global dictionaries safely
+        # Import global dictionaries FIRST
         try:
-            from ..corrosion_scoring_v3.global_terms import (
+            from .global_terms import (
                 metal_terms_dict,
                 corrosion_synergies_dict,
                 functional_categories_dict,
@@ -811,26 +987,34 @@ class TextMiner:
                 mechanisms_dict,
                 operational_environmental_factors_dict
             )
+            
+            # CREATE processors from global dictionaries
+            self.processors = {
+                'fc_processor': TermProcessor(functional_categories_dict),        # SCORING
+                'metal_processor': TermProcessor(metal_terms_dict),               # SCORING  
+                'synergy_processor': TermProcessor(corrosion_synergies_dict),     # SCORING
+                'mechanisms_processor': TermProcessor(mechanisms_dict),           # POPULATION ONLY
+                'pathway_processor': TermProcessor(pathway_dict),                 # POPULATION ONLY
+                'operational_processor': TermProcessor(operational_environmental_factors_dict)  # POPULATION ONLY
+            }
+            
+            # Store mappings for metal consolidation
             self.metal_mapping = metal_mapping
+            # Store the raw dictionaries so helper methods can access them
             self.mechanisms_dict = mechanisms_dict
             self.pathway_dict = pathway_dict
-            self.operational_dict = operational_environmental_factors_dict
+            self.operational_environmental_factors_dict = operational_environmental_factors_dict
+            
         except ImportError as e:
             raise TextMiningError(f"Failed to import global terms: {e}") from e
     
     def extract_all_features(self, text: str, brenda_metals: List[str] = None) -> Dict[str, Any]:
         """
         Extract all features from text.
-        
-        Args:
-            text: Text to analyze
-            brenda_metals: Optional list of metals from BRENDA
-            
-        Returns:
-            Dictionary containing extracted features
-            
-        Raises:
-            TextMiningError: If feature extraction fails
+        Args:text: Text to analyze
+        brenda_metals: list of metals from BRENDA
+        Returns:  Dictionary containing extracted features
+        Raises: TextMiningError: If feature extraction fails
         """
         try:
             # Validate and sanitize input
@@ -839,23 +1023,20 @@ class TextMiner:
             
             features = {}
             
-            # Extract functional categories
+            # Extract SCORING features first (priority)
             fc_features = self._extract_functional_categories(clean_text)
             features.update(fc_features)
             
-            # Extract metals
             metal_features = self._extract_metals(clean_text, clean_metals)
             features.update(metal_features)
             
-            # Extract mechanisms (for population only, not scoring)
+            # Extract POPULATION-ONLY features (no scoring)
             mechanism_features = self._extract_mechanisms(clean_text)
             features.update(mechanism_features)
             
-            # Extract pathways (for population only, not scoring)
             pathway_features = self._extract_pathways(clean_text)
             features.update(pathway_features)
             
-            # Extract operational factors (for population only, not scoring)
             operational_features = self._extract_operational_factors(clean_text)
             features.update(operational_features)
             
@@ -865,7 +1046,7 @@ class TextMiner:
             raise TextMiningError(f"Feature extraction failed: {e}") from e
     
     def _extract_functional_categories(self, text: str) -> Dict[str, Any]:
-        """Extract functional category features."""
+        """Extract functional category features for SCORING."""
         try:
             fc_processor = self.processors['fc_processor']
             fc_matches = fc_processor.find_all_matches(text)
@@ -891,7 +1072,7 @@ class TextMiner:
             raise TextMiningError(f"Functional category extraction failed: {e}") from e
     
     def _extract_metals(self, text: str, brenda_metals: List[str]) -> Dict[str, Any]:
-        """Extract metal features."""
+        """Extract metal features for SCORING."""
         try:
             metal_processor = self.processors['metal_processor']
             
@@ -911,98 +1092,96 @@ class TextMiner:
             
         except Exception as e:
             raise TextMiningError(f"Metal extraction failed: {e}") from e
-    
     def _extract_mechanisms(self, text: str) -> Dict[str, Any]:
         """Extract corrosion mechanisms for population (not scoring)."""
         try:
-            from ..corrosion_scoring_v3.term_processor import TermProcessor
+            from .term_processor import TermProcessor
             mechanisms_processor = TermProcessor(self.mechanisms_dict)
-            
+
             mechanism_matches = mechanisms_processor.find_all_matches(text)
-            detected_mechanisms = list(mechanism_matches.keys())
-            
+
+            # FIXED: Extract child terms instead of subcategory keys
+            child_terms_found = []
+            subcategories_involved = []
+            for subcategory, child_terms in mechanism_matches.items():
+                if child_terms:  # Only if we actually found terms
+                    subcategories_involved.append(subcategory)
+                    child_terms_found.extend(child_terms)
+
             return {
-                'corrosion_mechanisms': detected_mechanisms,
-                'mechanism_matches_detailed': {k: sorted(set(v)) for k, v in mechanism_matches.items()}
+                'corrosion_mechanisms': sorted(set(child_terms_found)),  # Child terms for evidence
+                'corrosion_mechanism_categories': sorted(set(subcategories_involved))  # Subcategories for analysis
             }
-            
+
         except Exception as e:
             raise TextMiningError(f"Mechanism extraction failed: {e}") from e
-    
+
     def _extract_pathways(self, text: str) -> Dict[str, Any]:
-        """Extract pathway information for population (not scoring)."""
+        """Extract pathway information for POPULATION ONLY (not scoring)."""
         try:
-            from ..corrosion_scoring_v3.term_processor import TermProcessor
-            pathway_processor = TermProcessor(self.pathway_dict)
-            
+            pathway_processor = self.processors['pathway_processor'] 
             pathway_matches = pathway_processor.find_all_matches(text)
             detected_pathways = list(pathway_matches.keys())
-            
+
             return {
                 'detected_pathways': detected_pathways,
                 'pathway_matches_detailed': {k: sorted(set(v)) for k, v in pathway_matches.items()}
             }
-            
+
         except Exception as e:
             raise TextMiningError(f"Pathway extraction failed: {e}") from e
-    
+
     def _extract_operational_factors(self, text: str) -> Dict[str, Any]:
-        """Extract operational environmental factors for population (not scoring)."""
+        """Extract operational environmental factors for POPULATION ONLY (not scoring)."""
         try:
-            from ..corrosion_scoring_v3.term_processor import TermProcessor
-            operational_processor = TermProcessor(self.operational_dict)
-            
+            operational_processor = self.processors['operational_processor']
             operational_matches = operational_processor.find_all_matches(text)
             detected_operational = list(operational_matches.keys())
-            
+
             return {
                 'operational_environmental_factors': detected_operational,
                 'operational_matches_detailed': {k: sorted(set(v)) for k, v in operational_matches.items()}
             }
-            
+
         except Exception as e:
             raise TextMiningError(f"Operational factor extraction failed: {e}") from e
-    
+
     def _consolidate_metal_terms(self, brenda_metals: List[str], detected_categories: List[str]) -> List[str]:
         """
         Consolidate metal names from BRENDA and detected categories into standardized symbols.
-        
-        Args:
-            brenda_metals: Raw metal terms from BRENDA data
-            detected_categories: Metal category names detected by TermProcessor
-            
-        Returns:
-            List of consolidated, unique, standardized metal symbols
+        Args:brenda_metals: Raw metal terms from BRENDA data
+        detected_categories: Metal category names detected by TermProcessor  
+        Returns:List of consolidated, unique, standardized metal symbols
         """
         consolidated = set()
-        
+
         # Process BRENDA metals (raw terms)
-        for metal in brenda_metals:
+        for metal in brenda_metals or []:
             metal_raw = str(metal)
             metal_norm = metal_raw.strip().lower()
-            
+
             if any(term in metal_norm for term in ['not detected', 'none']):
                 continue
-                
+
             # Strip brackets and the word ion
             metal_norm = re.sub(r'[\[\]\(\)]', '', metal_norm)
             metal_norm = re.sub(r'\bions?\b', '', metal_norm).strip()
-            
+
             if 'not detected' in metal_norm:
                 continue
-                
+
             raw_tokens = re.findall(r'[a-z0-9\+\-]+', metal_norm)
             tokens = {re.sub(r'^(fe|cu|zn|ni|co|mn|cr|al|mg|ca|ba|sr|pb|as|hg)\d+\+?$', r'\1', t)
                      for t in raw_tokens}
-            
+
             # Handle iron-sulfur cluster notation
             if re.search(r'\b\d+\s*fe\s*[-–]\s*\d+\s*s\b', metal_norm):
                 tokens.add('fe')
-            
+
             # Map tokens to standard symbols
             for token in tokens:
                 # Check mapping first
-                for key, symbol in self.metal_mapping.items():
+                for key, symbol in getattr(self, 'metal_mapping', {}).items():
                     if key.lower() == token:
                         consolidated.add(symbol)
                         break
@@ -1015,15 +1194,27 @@ class TextMiner:
                     }
                     if token in standard_metals:
                         consolidated.add(token.upper())
-        
+
         # Process detected categories (category names like 'iron', 'copper')
-        for category in detected_categories:
-            if category in self.metal_mapping:
+        for category in detected_categories or []:
+            if category in getattr(self, 'metal_mapping', {}):
                 consolidated.add(self.metal_mapping[category])
             else:
                 consolidated.add(category)  # Fallback to category name
-        
+
         return sorted(consolidated)
+
+    def preprocess_enhance_protein(self, text: str) -> str:
+        """Preprocess text containing protein names using enhance cleaning functions."""
+        from .name_utils import enhanced_clean_protein_name
+
+        return enhanced_clean_protein_name(text)
+
+    def preprocess_clean_protein(self, text: str) -> str:
+        """Preprocess text containing protein names using cleaning functions."""
+        from .name_utils import clean_protein_name
+
+        return clean_protein_name(text)
 
 # ========== validators.py ==========
 """
@@ -1135,3 +1326,4 @@ def validate_metals_list(metals: Any) -> List[str]:
                 cleaned_metals.append(metal_str)
     
     return cleaned_metals
+
