@@ -13,6 +13,7 @@ multitax_env
 config.py
 Token.git.backup
 *.pkl
+extra.ipynb
 *.npy
 *.h5
 __pycache__/
